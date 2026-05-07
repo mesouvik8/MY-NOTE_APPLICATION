@@ -1,0 +1,137 @@
+---
+- name: Deploy Note Application with Live Timestamp
+  hosts: localhost
+  become: yes
+  gather_facts: yes
+
+  vars:
+    app_name: "note-app"
+    app_dir: "/opt/note-app"
+    docker_compose_file: "docker-compose.yml"
+    image_name: "note-app:latest"
+
+  tasks:
+    - name: Display deployment start message
+      debug:
+        msg: "Starting deployment of Note Application on {{ inventory_hostname }}"
+
+    - name: Ensure app directory exists
+      file:
+        path: "{{ app_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Copy application files
+      copy:
+        src: "{{ item }}"
+        dest: "{{ app_dir }}/"
+        mode: '0755'
+      loop:
+        - "app.js"
+        - "package.json"
+        - "docker-compose.yml"
+        - "nginx.conf"
+        - ".dockerignore"
+
+    - name: Copy public files
+      copy:
+        src: "public/"
+        dest: "{{ app_dir }}/public/"
+        mode: '0755'
+
+    - name: Build Docker image
+      shell: |
+        cd {{ app_dir }}
+        docker build -t {{ image_name }} .
+      register: build_result
+      changed_when: "'Successfully tagged' in build_result.stdout"
+
+    - name: Stop running containers
+      shell: |
+        cd {{ app_dir }}
+        docker compose down 2>/dev/null || true
+      ignore_errors: yes
+
+    - name: Start application with Docker Compose
+      shell: |
+        cd {{ app_dir }}
+        docker compose up -d
+      register: compose_result
+
+    - name: Wait for application to be ready
+      wait_for:
+        port: 80
+        delay: 5
+        timeout: 30
+
+    - name: Verify application health
+      uri:
+        url: "http://localhost/api/health"
+        method: GET
+        status_code: 200
+      register: health_check
+      retries: 3
+      delay: 5
+
+    - name: Get live timestamp
+      uri:
+        url: "http://localhost/api/timestamp"
+        method: GET
+        status_code: 200
+      register: timestamp_response
+
+    - name: Display deployment success
+      debug:
+        msg: |
+          ========================================
+          Deployment Successful!
+          ========================================
+          Application Name: {{ app_name }}
+          App Directory: {{ app_dir }}
+          Status: Running
+          
+          Access Points:
+          - Main URL: http://localhost
+          - Pod 1: http://localhost:3001
+          - Pod 2: http://localhost:3002
+          - Pod 3: http://localhost:3003
+          
+          Live Timestamp API: /api/timestamp
+          Health Check: /api/health
+          
+          Current Server Time: {{ timestamp_response.json.time }}
+          Current Date: {{ timestamp_response.json.date }}
+          ========================================
+
+    - name: Display running containers
+      shell: docker compose -f {{ app_dir }}/{{ docker_compose_file }} ps
+      register: compose_ps
+
+    - name: Show container status
+      debug:
+        msg: "{{ compose_ps.stdout_lines }}"
+
+    - name: Create deployment log
+      copy:
+        content: |
+          Deployment Date: {{ ansible_date_time.iso8601 }}
+          Hostname: {{ inventory_hostname }}
+          Application: {{ app_name }}
+          Status: Deployed Successfully
+          
+          Running Containers:
+          {{ compose_ps.stdout }}
+          
+          API Endpoints:
+          - GET /api/notes - Get all notes
+          - POST /api/notes - Create note
+          - PUT /api/notes/:id - Update note
+          - DELETE /api/notes/:id - Delete note
+          - GET /api/timestamp - Get live timestamp (updates every second)
+          - GET /api/health - Health check
+        dest: "{{ app_dir }}/deployment.log"
+        mode: '0644'
+
+    - name: Deployment complete message
+      debug:
+        msg: "Application deployed successfully! Access it at http://localhost"

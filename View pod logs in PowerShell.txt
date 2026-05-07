@@ -1,0 +1,11 @@
+View pod logs in PowerShell:
+
+docker logs note-app-1
+docker logs note-app-2
+Monitor pods in real-time:
+
+docker stats note-app-1 note-app-2
+View pod details:
+
+docker inspect note-app-1
+All 2 pods are healthy and running. Access your app at http://localhost
